@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+.pytest_cache/
+quest_calibration.json
+datasets/
+recordings/
+outputs/
+results/
+*.apk

@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "reachy2-quest-teleop"
+version = "0.1.0"
+description = "Quest teleoperation of a Reachy 2 with the TAVIS headset app, and LeRobot dataset recording"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = [
+    "reachy2-sdk>=1.0.15",
+    "numpy>=1.24,<2",
+    "scipy>=1.10",
+    "opencv-python>=4.9",
+]
+
+[project.optional-dependencies]
+# Pollen's analytic arm kinematics: local FK/IK on the real robot and the in-process fake robot.
+ik = ["reachy2_symbolic_ik @ git+https://github.com/pollen-robotics/reachy2_symbolic_ik"]
+test = ["pytest"]
+
+[tool.setuptools]
+packages = ["reachy2_teleop"]

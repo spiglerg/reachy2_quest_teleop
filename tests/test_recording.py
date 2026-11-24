@@ -263,3 +263,15 @@ def test_resuming_with_another_fps_is_refused(tmp_path):
     with pytest.raises(ValueError, match="15 fps"):
         LeRobotRecorder("local/test", str(tmp_path / "ds"), fps=30, features=fb.features())
     LeRobotRecorder("local/test", str(tmp_path / "ds"), fps=15, features=fb.features()).finalize()  # same rate resumes fine
+
+
+def test_expand_cameras():
+    from reachy2_teleop.recording import expand_cameras
+
+    assert expand_cameras(("head", "torso")) == ("head_left", "head_right", "torso")
+    assert expand_cameras(("torso", "head_left")) == ("head_left", "torso")
+    assert expand_cameras(("head", "head_left")) == ("head_left", "head_right")
+    with pytest.raises(ValueError):
+        expand_cameras(("torso_depth",))
+    fb = DatasetFrameBuilder(image_size=(64, 48), cameras_available=expand_cameras(("head_left", "torso")))
+    assert {k for k in fb.features() if k.startswith("observation.images.")} == {"observation.images.OBS_HEAD", "observation.images.OBS_TORSO"}

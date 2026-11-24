@@ -74,23 +74,37 @@ class Rig:
         return a
 
 
-def test_y_is_ignored_when_hand_shape_differs():
+def test_y_is_ignored_when_a_hand_is_off_and_each_hand_has_its_own_distance():
     rig = Rig()
     rig.place_at_hands()
-    rig.pos_reachy["right"] = rig.pos_reachy["right"] + np.array([0.2, 0, 0])  # one hand forward: shape mismatch 10 cm each
+    rig.pos_reachy["right"] = rig.pos_reachy["right"] + np.array([0.2, 0, 0])  # one hand forward: only that hand is off
     rig.tick()  # first message: no edges
-    assert np.isclose(rig.ctrl.status.targets["left"].dist_m, 0.10, atol=1e-6)
+    assert np.isclose(rig.ctrl.status.targets["left"].dist_m, 0.0, atol=1e-6)
+    assert np.isclose(rig.ctrl.status.targets["right"].dist_m, 0.20, atol=1e-6)
     rig.press("Y")
     assert rig.ctrl.state == TeleopState.DISENGAGED
-    assert "SHAPE MISMATCH" in rig.ctrl.status.message
-    assert not rig.ctrl.status.within["left"]
-
-
-def test_clutch_common_offset_is_absorbed_at_engage():
-    rig = Rig()
-    rig.calib.offset = [0.3, -0.1, 0.25]  # operator standing somewhere else / different height: same hand shape
+    assert "NOT ALIGNED" in rig.ctrl.status.message
+    assert rig.ctrl.status.within["left"] and not rig.ctrl.status.within["right"]
+    # height is shared: one hand 10 cm higher shows as 5 cm on each
+    rig.place_at_hands()
+    rig.pos_reachy["right"] = rig.pos_reachy["right"] + np.array([0, 0, 0.1])
     rig.tick()
-    assert rig.ctrl.status.within["left"] and rig.ctrl.status.within["right"]  # shape residuals ~0
+    assert np.isclose(rig.ctrl.status.targets["left"].dist_m, 0.05, atol=1e-6) and np.isclose(rig.ctrl.status.targets["right"].dist_m, 0.05, atol=1e-6)
+
+
+def test_height_offset_is_absorbed_at_engage_and_x_recentres_horizontally():
+    rig = Rig()
+    rig.calib.offset = [0.3, -0.1, 0.25]  # operator standing somewhere else and at a different height
+    rig.tick()
+    assert not rig.ctrl.status.within["left"] and not rig.ctrl.status.within["right"]  # x/y are absolute
+    assert np.isclose(rig.ctrl.status.targets["left"].dist_m, np.hypot(0.3, 0.1), atol=1e-6)  # height already taken out
+    rig.press("Y")
+    assert rig.ctrl.state == TeleopState.DISENGAGED
+    rig.press("X")  # re-centre on where the operator stands
+    assert np.allclose(rig.calib.offset, [0, 0, 0], atol=1e-9)
+    rig.calib.offset = [0.0, 0.0, 0.25]  # a height error alone does not block engaging
+    rig.tick()
+    assert rig.ctrl.status.within["left"] and rig.ctrl.status.within["right"]
     snap = rig.env.observe()
     action = rig.press("Y")
     assert rig.ctrl.state == TeleopState.ENGAGED
@@ -103,6 +117,7 @@ def test_clutch_common_offset_is_absorbed_at_engage():
     assert rig.ctrl.state == TeleopState.DISENGAGED
     rig.true_offset = np.array([0.5, 0.2, -0.3])  # operator moved: controllers now report other Unity positions
     rig.tick()
+    rig.press("X")  # re-centre
     tip_before = pose_pos(rig.env.observe().right.ee_pose)
     action = rig.press("Y")
     assert rig.ctrl.state == TeleopState.ENGAGED and action.right is not None

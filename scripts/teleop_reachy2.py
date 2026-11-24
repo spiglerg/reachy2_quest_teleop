@@ -51,7 +51,7 @@ from reachy2_teleop import cpu_affinity  # noqa: E402
 
 from reachy2_teleop.calibration import DEFAULT_CALIB_PATH, Calibration  # noqa: E402
 from reachy2_teleop.quest_stream import FrameBuffer, QuestLink, quest_pose_template  # noqa: E402
-from reachy2_teleop.recording import DatasetFrameBuilder  # noqa: E402
+from reachy2_teleop.recording import DatasetFrameBuilder, expand_cameras  # noqa: E402
 from reachy2_teleop.profiling import LoopProfiler, ProfileWriter  # noqa: E402
 from reachy2_teleop.robot_env import Reachy2Env, RobotAction  # noqa: E402
 from reachy2_teleop.safety import SafetyConfig  # noqa: E402
@@ -95,9 +95,15 @@ def parse_args() -> argparse.Namespace:
     g.add_argument("--controller-lost-s", type=float, default=None, help="hold this long when a controller is not tracked before stopping (default 1.5)")
 
     g = p.add_argument_group("cameras / headset")
-    g.add_argument("--cameras", default="head,torso", help="camera sources to acquire (and record): comma list of head,torso")
+    g.add_argument(
+        "--cameras",
+        default="head,torso",
+        help="cameras to acquire and record, comma list of: head (BOTH head cameras: OBS_HEAD and OBS_HEAD_RIGHT), head_left (only the left "
+        "head camera is recorded; the headset stays stereo unless --mono, which also stops requesting the right eye), torso (RGB only of the "
+        "chest RGB-D camera; its depth image is not recorded). Default head,torso",
+    )
     g.add_argument("--torso-fit", choices=["crop", "pad", "none"], default="crop", help="bring the 16:9 torso camera to 4:3 for the headset and the dataset (default crop: centre, same scale as the eyes)")
-    g.add_argument("--display-camera", choices=["head", "torso", "auto"], default="auto", help="what the headset shows; auto = torso cam while head tracking is off. 'torso' also keeps head tracking OFF for the whole run (the operator cannot see through the head cameras, so the head must not follow the headset)")
+    g.add_argument("--display-camera", choices=["head", "torso", "auto"], default="auto", help="what the headset shows, independent of what is recorded: head or torso is acquired for the headset even if it is not in --cameras (auto only uses the cameras in --cameras); auto = torso cam while head tracking is off. 'torso' also keeps head tracking OFF for the whole run (the operator cannot see through the head cameras, so the head must not follow the headset)")
     g.add_argument("--no-quest", action="store_true", help="run without a headset (idle poses; for smoke tests)")
     g.add_argument("--quest-host", default="127.0.0.1")
     g.add_argument("--video-port", type=int, default=9500)
@@ -172,6 +178,20 @@ def main() -> int:
         raise SystemExit(f"--record-every {args.record_every} must divide --rate {args.rate:g} into an integer dataset fps")
     dataset_fps = int(round(args.rate / args.record_every))
     cameras = tuple(c.strip() for c in args.cameras.split(",") if c.strip())
+    try:
+        record_keys = expand_cameras(cameras)  # e.g. ("head_left", "torso")
+    except ValueError as e:
+        raise SystemExit(f"--cameras: {e}") from None
+    # head_left records one eye; the operator still gets the stereo view unless --mono, where the right eye has no use at all
+    env_cameras = tuple("head" if c == "head_left" and not args.mono else c for c in cameras)
+    # the camera the operator asked to see is acquired for the headset even when it is not recorded
+    display_only = None
+    if args.display_camera == "head" and not any(c in ("head", "head_left") for c in cameras):
+        display_only = "head_left" if args.mono else "head"
+    elif args.display_camera == "torso" and "torso" not in cameras:
+        display_only = "torso"
+    if display_only:
+        env_cameras += (display_only,)
 
     safety = SafetyConfig(engage_threshold_m=args.engage_threshold_cm / 100.0)
     if args.max_ee_speed is not None:
@@ -244,7 +264,7 @@ def main() -> int:
         control_rate_hz=args.rate,
         dry_run=args.dry_run,
         camera_fps=args.video_fps,
-        cameras=cameras,
+        cameras=env_cameras,
         torso_fit=args.torso_fit,
         camera_fetchers=args.camera_fetchers,
         frame_size=(frame_w, frame_h),
@@ -308,6 +328,20 @@ def main() -> int:
 
     env.start()
     log.info("cameras active: %s; headset view: %s", env.active_cameras, args.display_camera)
+    if display_only:
+        log.info("--display-camera %s is not in --cameras: acquired for the headset only, not recorded", args.display_camera)
+    if "head" not in env.active_cameras and args.display_camera != "torso":
+        log.warning("no head camera is acquired: the headset shows the torso camera although --display-camera is %s", args.display_camera)
+    # a camera the robot does not serve (e.g. the head camera not initialised on the robot) must not go unnoticed
+    cam_deadline = time.monotonic() + 3.0
+    silent = list(env.active_cameras)
+    while silent and time.monotonic() < cam_deadline:
+        silent = [c for c in silent if env.get_frames(c)[0] is None]
+        time.sleep(0.05)
+    for c in silent:
+        log.error("the robot delivers NO FRAMES from the %s camera (not initialised on the robot? check its dashboard / restart its camera service)", c)
+    if silent:
+        controller._say(f"NO FRAMES from the {' and '.join(silent)} camera(s) - see the terminal", (0, 0, 255), 15.0)
 
     # ---------------------------------------------------------------- dataset (TAVIS / LeRobot)
     recorder = None
@@ -315,10 +349,7 @@ def main() -> int:
     if not args.no_record:
         from reachy2_teleop.recording import LeRobotRecorder
 
-        cams_available = tuple(
-            k for k in ("head_left", "head_right", "torso") if (("head" in cameras and k.startswith("head")) or (k == "torso" and "torso" in cameras))
-        )
-        frame_builder = DatasetFrameBuilder(image_size=(ds_w, ds_h), task_name=args.task_name, instruction=args.instruction, cameras_available=cams_available)
+        frame_builder = DatasetFrameBuilder(image_size=(ds_w, ds_h), task_name=args.task_name, instruction=args.instruction, cameras_available=record_keys)
         repo_id = args.dataset_repo_id or f"tavis-benchmark/{args.dataset_name}"
         try:
             import reachy2_sdk
@@ -349,6 +380,7 @@ def main() -> int:
             "base_min_lin_mps": safety.base_min_lin_mps,
             "base_min_rot_dps": safety.base_min_rot_dps,
             "cameras": list(cameras),
+            "recorded_streams": list(record_keys),
             "camera_fetchers": args.camera_fetchers,
             "image_writer_threads": args.image_writer_threads,
             "png_compression": args.png_compression,
@@ -395,6 +427,7 @@ def main() -> int:
     start_terminal_commands(controller, stop, log)
 
     # ---------------------------------------------------------------- loop
+    cam_watch = {c: {"seq": 0, "t": time.monotonic(), "frozen": False, "next_say": 0.0} for c in env.active_cameras}
     period = 1.0 / args.rate
     next_t = time.monotonic()
     last_result = None
@@ -436,8 +469,26 @@ def main() -> int:
             prof.add("rpc", last_result.rpc_s)
             iters += 1
 
-            head_frames, _ = env.get_frames("head")
-            torso_frame, _ = env.get_frames("torso")
+            head_frames, head_seq = env.get_frames("head")
+            torso_frame, torso_seq = env.get_frames("torso")
+            # a camera that stops delivering (e.g. the head camera dropping off USB on the robot) leaves its last
+            # frame on screen: tell the operator instead of showing a frozen picture as if it were live
+            t_now = time.monotonic()
+            for cam_name, cam_seq in (("head", head_seq), ("torso", torso_seq)):
+                if cam_name not in cam_watch:
+                    continue
+                w = cam_watch[cam_name]
+                if cam_seq != w["seq"]:
+                    if w["frozen"]:
+                        log.info("%s camera is delivering frames again", cam_name)
+                    w.update(seq=cam_seq, t=t_now, frozen=False)
+                elif cam_seq > 0 and t_now - w["t"] > 1.0:
+                    if not w["frozen"]:
+                        log.error("the %s camera STOPPED delivering frames (the robot's camera service lost it?); the picture is frozen", cam_name)
+                        w["frozen"] = True
+                    if t_now >= w["next_say"]:
+                        controller._say(f"{cam_name.upper()} CAMERA FROZEN {t_now - w['t']:.0f} s - no new frames from the robot", (0, 0, 255), 2.0)
+                        w["next_say"] = t_now + 3.0
             prof.stage("frames")
 
             loop_i += 1

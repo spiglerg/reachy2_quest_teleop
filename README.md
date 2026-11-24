@@ -25,7 +25,8 @@ Limitations to keep in mind:
   Teleoperating with three cameras at 30 fps is fine; saving all three at that rate is what does
   not keep up on a laptop (one dataset labelled 30 fps was captured at about 13.9 fps). Three
   cameras at 15 fps, or one camera at 30 fps, typically do: `--record-every 2` keeps the 30 Hz
-  control loop and records every second step, `--cameras torso` records one camera. Every episode
+  control loop and records every second step, `--cameras torso` records one camera and
+  `--cameras head_left,torso` two (see [Cameras](#cameras)). Every episode
   also gets a `frame_times/episode-XXXXXX.json` file with the wall-clock time of each frame; measure
   the real rate from it before converting seconds into rows anywhere, and check the `fps real`
   figure printed after each save.
@@ -88,7 +89,7 @@ finalized and the motors stay on.
 | Input | Effect |
 |---|---|
 | Y (left) | Start tracking when both hands match the robot's hand posture; stop tracking otherwise. |
-| X short press | Stop tracking. While not tracking, align the operator frame without engaging. |
+| X short press | Stop tracking. While not tracking, re-centre: put the midpoint of your controllers on the midpoint of the robot's hands. |
 | X long press (0.5 s) | Toggle head tracking. With `--display-camera auto`, also switches the view between head and torso cameras. |
 | Right grip | Start / stop recording an episode. |
 | A (right) | Save the episode. Tracking continues; the videos are encoded in the background. |
@@ -100,15 +101,37 @@ Typed in the terminal: `stop`, `align`, `head`, `base`, `quit`.
 
 Engaging: look at the robot's hands and hold your controllers in the same posture. The headset
 shows one distance per hand, green within 5 cm (`--engage-threshold-cm`), with a hint on how to
-move each controller. Press Y when both are green: the robot's hands continue from where they are
-and follow your hands 1:1. Where you stand does not matter, only the relative posture of your
-hands. Press Y or X to rest your arms, then Y again to continue.
+move each controller. Each distance belongs to its own hand: moving one controller sideways or
+forward changes only that hand's number (only the common height of the two hands is taken out, so
+your own height does not matter). Bring each hand to green, then press Y: the robot's hands
+follow yours 1:1. Press Y or X to rest your arms. If you moved to another spot, recentre the
+headset (long press on the Meta button), which also resets the direction you face; the saved
+calibration offset then applies again. X is the alternative when the numbers stay far off after
+that: it moves the saved offset so the midpoint of your controllers is the midpoint of the robot's
+hands, but it does not correct the facing direction.
 
 ### Collection
 
 Use one command per dataset and keep it identical across sessions: running again with the same
 `--dataset-name` appends episodes, and the recorder refuses to resume at another frame rate or
 with other cameras. `--rate 30` is the practical maximum on the robot.
+
+### Cameras
+
+`--cameras` is a comma list that selects what is acquired and recorded (default `head,torso`):
+
+| name | records | notes |
+|---|---|---|
+| `head` | `OBS_HEAD` and `OBS_HEAD_RIGHT` | both head cameras: `head` always means the stereo pair |
+| `head_left` | `OBS_HEAD` | the left head camera only. The headset still shows stereo; with `--mono` the right eye is not requested from the robot at all |
+| `torso` | `OBS_TORSO` | the RGB image of the chest RGB-D camera only; its depth image is not recorded |
+
+For example `--cameras head_left,torso` records one head camera and the torso camera.
+
+What the headset shows is independent of what is recorded: `--display-camera head` or `torso`
+acquires that camera for the headset even when it is not in `--cameras`, without recording it (e.g.
+`--cameras torso --display-camera head`). `--display-camera auto` acquires nothing extra: it only
+switches between the cameras in `--cameras`.
 
 ## Dataset
 
@@ -128,7 +151,7 @@ rather than joint deltas. Per frame:
 | `joint_action` | 22 | the joint targets actually sent after IK (7 + 7 rad), neck rpy, grippers, base. Ignored by LeRobot's policies unless a config asks for it. |
 | `observation.state` | 25 | arm joints (7 + 7 rad), neck rpy, gripper openings (0..1), base odometry x, y, theta, base velocity vx, vy, vtheta. |
 | `observation.{left,right}_eef_{pos,quat}` | 3 / 4 | measured tip poses |
-| `observation.images.OBS_HEAD`, `OBS_HEAD_RIGHT`, `OBS_TORSO` | HxWx3 | the acquired cameras |
+| `observation.images.OBS_HEAD`, `OBS_HEAD_RIGHT`, `OBS_TORSO` | HxWx3 | the cameras selected with `--cameras` |
 | `task`, `language_instruction` | str | `--task-name`, `--instruction` |
 
 The joint order is the SDK's (shoulder pitch and roll, elbow yaw and pitch, wrist roll, pitch and

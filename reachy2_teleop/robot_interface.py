@@ -218,6 +218,11 @@ class RobotInterface(ABC):
     def get_stereo_frames(self) -> Optional[Tuple[np.ndarray, np.ndarray, int]]:
         """Head cameras: (left_bgr, right_bgr, timestamp_ns) or None if unavailable."""
 
+    def get_head_left_frame(self) -> Optional[Tuple[np.ndarray, int]]:
+        """Left head camera only: (bgr, timestamp_ns) or None. Robots that can fetch one eye override this."""
+        res = self.get_stereo_frames()
+        return None if res is None else (res[0], res[2])
+
     def get_torso_frame(self) -> Optional[Tuple[np.ndarray, int]]:
         """Torso (chest) RGB camera: (bgr, timestamp_ns) or None if unavailable."""
         return None
@@ -722,6 +727,18 @@ class Reachy2SDKRobot(RobotInterface):
         if left is None or right is None:
             return None
         return left[0], right[0], left[1]
+
+    def get_head_left_frame(self) -> Optional[Tuple[np.ndarray, int]]:
+        from reachy2_sdk.media.camera import CameraView
+
+        cams = self._cams
+        cam = cams.teleop if cams is not None else None
+        if cam is None:
+            if not self._camera_warned:
+                log.warning("teleop (head) camera not available on this robot")
+                self._camera_warned = True
+            return None
+        return self._fetch_frame(cam, CameraView.LEFT)
 
     def stereo_disparity_px(self, depth_m: float, width_px: int) -> Optional[float]:
         geom = self._stereo_geometry()

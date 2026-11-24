@@ -22,7 +22,7 @@ import threading
 import time
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -57,6 +57,21 @@ DEFAULT_OBS_KEYS_TO_RECORD: Dict[str, Optional[str]] = {
     "right_eef_quat": None,
 }
 IMAGE_KEYS = ("head_left", "head_right", "torso")
+# --cameras name -> the image streams it records
+CAMERA_OPTIONS: Dict[str, Tuple[str, ...]] = {
+    "head": ("head_left", "head_right"),
+    "head_left": ("head_left",),
+    "torso": ("torso",),
+}
+
+
+def expand_cameras(names: Sequence[str]) -> Tuple[str, ...]:
+    """``--cameras`` names -> recorded streams, e.g. ("head_left", "torso") -> ("head_left", "torso")."""
+    unknown = [n for n in names if n not in CAMERA_OPTIONS]
+    if unknown:
+        raise ValueError(f"unknown camera(s) {unknown}; choose from {', '.join(CAMERA_OPTIONS)}")
+    wanted = {k for n in names for k in CAMERA_OPTIONS[n]}
+    return tuple(k for k in IMAGE_KEYS if k in wanted)
 JOINT_ACTION_KEY = "joint_action"  # lerobot types keys by prefix: "observation*" -> state, "action*" -> action, anything else is skipped
 SESSIONS_FILE = "teleop_sessions.json"
 FRAME_TIMES_DIR = "frame_times"  # <root>/frame_times/episode-XXXXXX.json: wall-clock time of every recorded frame

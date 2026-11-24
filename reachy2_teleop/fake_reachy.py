@@ -427,3 +427,6 @@ class FakeReachy(RobotInterface):
         img = self.render_eye("torso")
         cv2.putText(img, "torso cam (fake)", (8, img.shape[0] - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (120, 120, 120), 1, cv2.LINE_AA)
         return img, time.time_ns()
+
+    def get_head_left_frame(self) -> Optional[Tuple[np.ndarray, int]]:
+        return self.render_eye("left"), time.time_ns()

@@ -245,3 +245,36 @@ def test_out_of_reach_command_follows_the_boundary():
     achieved = fake.kin.fk("right", hit.right.commanded_joints)[:3, 3]
     assert np.linalg.norm(achieved - target[:3, 3]) < 0.15  # a close reachable neighbour, not garbage
     assert hit.right.boundary_gap_m > 0.01
+
+
+def _wait_frames(env, sources, timeout=3.0):
+    import time
+
+    deadline = time.monotonic() + timeout
+    out = {}
+    while time.monotonic() < deadline and len(out) < len(sources):
+        for s in sources:
+            fr, _ = env.get_frames(s)
+            if fr is not None:
+                out[s] = fr
+        time.sleep(0.05)
+    return out
+
+
+def test_head_left_source_skips_the_right_eye():
+    fake = FakeReachy()
+    fake.connect()
+    calls = []
+    fake.get_stereo_frames = lambda: calls.append("stereo")  # must not be used
+    env = Reachy2Env(fake, control_rate_hz=RATE, cameras=("head_left",), frame_size=(64, 48))
+    env.start()
+    try:
+        fr = _wait_frames(env, ["head"])["head"]
+        assert fr[0].shape == (48, 64, 3) and fr[1] is None and not calls
+        assert env.active_cameras == ("head",)
+    finally:
+        env.stop()
+    # 'head' wins when both are given: stereo
+    assert Reachy2Env(fake, cameras=("head_left", "head")).camera_sources == ("head",)
+    with pytest.raises(ValueError):
+        Reachy2Env(fake, cameras=("head_right",))

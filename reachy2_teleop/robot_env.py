@@ -100,6 +100,9 @@ class StepResult:
         return self.left if side == "left" else self.right
 
 
+CAMERA_SOURCES = ("head", "head_left", "torso")
+
+
 class _CameraWorker:
     """Polls one camera source in the background and keeps the latest result.
 
@@ -241,7 +244,9 @@ class Reachy2Env:
         camera_fetchers: int = 1,
         frame_size: Optional[Tuple[int, int]] = None,
     ) -> None:
-        """``cameras``: which sources to acquire in the background: 'head' (stereo) and/or 'torso' (mono).
+        """``cameras``: which sources to acquire in the background: 'head' (both head cameras), 'head_left'
+        (only the left one: the right eye is not requested; ignored when 'head' is also given), 'torso' (RGB of
+        the chest camera).
         ``torso_fit``: bring the (16:9) torso camera to the 4:3 of the eyes and of the headset texture: "crop"
         (centre, same pixel scale as the eyes), "pad" (black bars), or None (raw).
         ``camera_fetchers``: requests kept in flight per source (see :class:`_CameraWorker`).
@@ -252,7 +257,10 @@ class Reachy2Env:
         self.dt = 1.0 / self.control_rate_hz
         self.dry_run = dry_run
         self.camera_fps = camera_fps
-        self.camera_sources = tuple(c for c in cameras if c in ("head", "torso"))
+        unknown = [c for c in cameras if c not in CAMERA_SOURCES]
+        if unknown:
+            raise ValueError(f"unknown camera source(s) {unknown}; choose from {', '.join(CAMERA_SOURCES)}")
+        self.camera_sources = tuple(c for c in CAMERA_SOURCES if c in cameras and not (c == "head_left" and "head" in cameras))
         self.torso_fit = torso_fit
         self.camera_fetchers = camera_fetchers
         self.frame_size = frame_size
@@ -282,18 +290,27 @@ class Reachy2Env:
 
         return (fit_aspect(res[0], 4.0 / 3.0, self.torso_fit), res[1])
 
+    def _fetch_head_left(self):
+        res = self.robot.get_head_left_frame()
+        return None if res is None else (res[0], None, res[1])  # same shape as the stereo result, no right eye
+
     def start(self) -> None:
-        fetchers = {"head": self.robot.get_stereo_frames, "torso": self._fetch_torso}
+        fetchers = {
+            "head": self.robot.get_stereo_frames,
+            "head_left": self._fetch_head_left,
+            "torso": self._fetch_torso,
+        }
         for name in self.camera_sources:
-            if name in self._cams:
+            key = "head" if name == "head_left" else name  # one head source for the consumers, with or without the right eye
+            if key in self._cams:
                 continue
-            if name == "head" and not self.robot.has_stereo_camera:
+            if key == "head" and not self.robot.has_stereo_camera:
                 continue
-            if name == "torso" and not self.robot.has_torso_camera:
+            if key == "torso" and not self.robot.has_torso_camera:
                 continue
-            worker = _CameraWorker(name, fetchers[name], self.camera_fps, fetchers=self.camera_fetchers, output_size=self.frame_size)
+            worker = _CameraWorker(key, fetchers[name], self.camera_fps, fetchers=self.camera_fetchers, output_size=self.frame_size)
             worker.start()
-            self._cams[name] = worker
+            self._cams[key] = worker
 
     def stop(self) -> None:
         for worker in self._cams.values():
@@ -307,7 +324,8 @@ class Reachy2Env:
         return self.robot.snapshot()
 
     def get_frames(self, source: str = "head") -> Tuple[Optional[tuple], int]:
-        """Latest frames of a source: head -> (left, right, ts_ns); torso -> (bgr, ts_ns). Plus a sequence number."""
+        """Latest frames of a source: head -> (left, right, ts_ns), right is None when only 'head_left' is
+        acquired; torso -> (bgr, ts_ns). Plus a sequence number."""
         worker = self._cams.get(source)
         if worker is None:
             return None, 0

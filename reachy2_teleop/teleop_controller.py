@@ -3,22 +3,20 @@
 Operator interface (same physical layout as TAVIS so that the dataset-collection
 buttons keep their meaning):
 
-* **Y** (left): toggle hand tracking, with a *clutch*: the Quest->robot
-  translation offset is re-aligned at every engage so that the midpoint of the
-  two controllers lands on the midpoint of the robot's hands. What is gated is
-  therefore the *shape* of the hand pair: after that alignment each hand must be
-  within ``engage_threshold_m`` (default 5 cm) of the robot's hand, i.e. spacing,
-  relative height and relative depth must match (each residual is half the
-  mismatch of the left-minus-right vector). The overlay shows those two residuals
-  in green/red plus how to move each controller; while red, Y does nothing. You
-  can stop, rest your arms anywhere, and re-engage: the robot continues from
-  where it is. On engage the orientation offset between each controller and the
-  robot's wrist is captured, so the hands start exactly where they are and then
-  follow the controllers' *changes* in orientation 1:1 (positions are absolute
-  in the robot frame; only the operator-to-robot offset is re-aligned).
+* **Y** (left): toggle hand tracking. Each controller must be within
+  ``engage_threshold_m`` (default 5 cm) of its own robot hand. Horizontally (x, y)
+  that distance is absolute per hand, so each controller moves only its own
+  number; only the common *height* (z) offset is taken out, and re-aligned at
+  every engage, so the operator's height does not matter. The overlay shows the
+  two residuals in green/red plus how to move each controller; while red, Y does
+  nothing. On engage the orientation offset between each controller and the
+  robot's wrist is captured, so the hands keep their orientation and then follow
+  the controllers' *changes* in orientation 1:1 (positions are absolute in the
+  robot frame).
 * **X short press**: while tracking -> stop (disengage + freeze in place).
-  While not tracking -> apply the alignment now without engaging (optional; it
-  makes the fake/sim markers and the saved calibration reflect where you stand).
+  While not tracking -> re-centre: shift the operator frame (x, y, z) so that the
+  midpoint of the two controllers lands on the midpoint of the robot's hands.
+  Do this after moving to another spot; then bring each hand to green on its own.
 * **X long press (>= 0.5 s)**: toggle head tracking (in ``auto`` camera mode
   this also switches the headset view between head and torso cameras).
 * **Right grip**: start / stop recording an episode (TAVIS semantics).
@@ -122,7 +120,7 @@ class Status:
     message_until: float = 0.0
     last_disengage_reason: str = ""
     engaged_since: Optional[float] = None
-    shift: Optional[np.ndarray] = None  # offset correction that would put the controllers' midpoint on the hands' midpoint
+    shift: Optional[np.ndarray] = None  # offset correction applied at engage: the common height (z) error of the two hands
     report_notes: Dict[str, str] = field(default_factory=lambda: {s: "" for s in SIDES})
     recording: bool = False
     rec_frames: int = 0
@@ -347,12 +345,12 @@ class QuestTeleopController:
             st.state = self.state
             return act
 
-        # map controllers; residuals are *shape* residuals: after the common offset that puts the controllers'
-        # midpoint on the hands' midpoint (applied at engage), how far is each controller from its hand
+        # map controllers; residuals before engaging: each controller against its own hand, absolute in x and y,
+        # after the common height offset (applied at engage) is taken out
         targets = {s: self._map_controller(quest[CTRL_KEY[s]]) for s in SIDES}
         ee_pos = {s: pose_pos(snap.left.ee_pose if s == "left" else snap.right.ee_pose) for s in SIDES}
         both_valid = targets["left"].valid and targets["right"].valid
-        st.shift = np.mean([ee_pos[s] - targets[s].pos for s in SIDES], axis=0) if both_valid else None
+        st.shift = np.array([0.0, 0.0, np.mean([ee_pos[s][2] - targets[s].pos[2] for s in SIDES])]) if both_valid else None
         for s in SIDES:
             t = targets[s]
             if t.valid:
@@ -360,7 +358,7 @@ class QuestTeleopController:
                 if self.state == TeleopState.ENGAGED or not both_valid:
                     delta = ee_pos[s] - t.pos  # absolute (current offset)
                 else:
-                    delta = ee_pos[s] - t.pos - st.shift  # shape residual
+                    delta = ee_pos[s] - t.pos - st.shift  # per hand; common height removed
                 t.dist_m = float(np.linalg.norm(delta))
                 t.move_hint = _move_hint(delta)
             st.targets[s] = t
@@ -505,9 +503,9 @@ class QuestTeleopController:
             return
         if not (st.within["left"] and st.within["right"]):
             d = {s: targets[s].dist_m * 100 for s in SIDES}
-            self._say(f"SHAPE MISMATCH: L {d['left']:.0f} cm  R {d['right']:.0f} cm  (need <= {sf.engage_threshold_m*100:.0f})", RED, 2.0)
+            self._say(f"NOT ALIGNED: L {d['left']:.0f} cm  R {d['right']:.0f} cm  (need <= {sf.engage_threshold_m*100:.0f}; X re-centres)", RED, 2.0)
             return
-        # clutch: re-align the operator frame so that the controllers' midpoint is the hands' midpoint
+        # re-align the operator frame in height only: x and y stay where the last X-align put them
         shift = st.shift if st.shift is not None else np.zeros(3)
         self._apply_shift(shift)
         for s in SIDES:

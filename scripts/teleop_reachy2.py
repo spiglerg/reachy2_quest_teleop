@@ -95,7 +95,7 @@ def parse_args() -> argparse.Namespace:
     g.add_argument("--controller-lost-s", type=float, default=None, help="hold this long when a controller is not tracked before stopping (default 1.5)")
 
     g = p.add_argument_group("cameras / headset")
-    g.add_argument("--cameras", default="head,torso", help="camera sources to acquire (and record): comma list of head,torso")
+    g.add_argument("--cameras", default="head,torso", help="camera sources to acquire (and record): comma list of head,torso,wrist")
     g.add_argument("--torso-fit", choices=["crop", "pad", "none"], default="crop", help="bring the 16:9 torso camera to 4:3 for the headset and the dataset (default crop: centre, same scale as the eyes)")
     g.add_argument("--display-camera", choices=["head", "torso", "auto"], default="auto", help="what the headset shows; auto = torso cam while head tracking is off. 'torso' also keeps head tracking OFF for the whole run (the operator cannot see through the head cameras, so the head must not follow the headset)")
     g.add_argument("--no-quest", action="store_true", help="run without a headset (idle poses; for smoke tests)")
@@ -315,9 +315,7 @@ def main() -> int:
     if not args.no_record:
         from reachy2_teleop.recording import LeRobotRecorder
 
-        cams_available = tuple(
-            k for k in ("head_left", "head_right", "torso") if (("head" in cameras and k.startswith("head")) or (k == "torso" and "torso" in cameras))
-        )
+        cams_available = tuple(k for k in ("head_left", "head_right", "torso", "wrist") if (k[:4] if k.startswith("head") else k) in cameras)
         frame_builder = DatasetFrameBuilder(image_size=(ds_w, ds_h), task_name=args.task_name, instruction=args.instruction, cameras_available=cams_available)
         repo_id = args.dataset_repo_id or f"tavis-benchmark/{args.dataset_name}"
         try:
@@ -438,6 +436,7 @@ def main() -> int:
 
             head_frames, _ = env.get_frames("head")
             torso_frame, _ = env.get_frames("torso")
+            wrist_frame, _ = env.get_frames("wrist")
             prof.stage("frames")
 
             loop_i += 1
@@ -446,6 +445,7 @@ def main() -> int:
                     "head_left": head_frames[0] if head_frames is not None else None,
                     "head_right": head_frames[1] if head_frames is not None else None,
                     "torso": torso_frame[0] if torso_frame is not None else None,
+                    "wrist": wrist_frame[0] if wrist_frame is not None else None,
                 }
                 recorder.add_frame(frame_builder.build(snap, action, last_result, images))
             prof.stage("record")

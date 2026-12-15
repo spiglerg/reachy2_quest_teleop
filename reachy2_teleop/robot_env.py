@@ -181,7 +181,7 @@ class _CameraWorker:
                 frames = None
             if frames is not None:
                 try:
-                    print(self.source)
+                    
                     frames = self._postprocess(frames)
                 except Exception as e:  # noqa: BLE001
                     if not self._post_warned:
@@ -276,7 +276,7 @@ class Reachy2Env:
         self._ik_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ik")  # both arms' IK calls in parallel
         self.steps = 0
         self.sends = 0
-        channel = grpc.insecure_channel("mj.cels.anl.gov:50051")
+        channel = grpc.insecure_channel("reachy2.cels.anl.gov:50052")
         self.stub = camera_pb2_grpc.CameraServiceStub(channel)
         self.request = camera_pb2.StreamRequest(device_index=0, jpeg_quality=80)
         self.wrist_frame: Optional[Tuple[np.ndarray, int]] = None

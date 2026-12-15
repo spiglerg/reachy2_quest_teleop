@@ -19,6 +19,8 @@ dependencies = [
     # protobuf<=6.32.0, so regenerate the stubs (python -m grpc_tools.protoc) if either cap moves.
     "grpcio>=1.73.1",
     "protobuf>=6.31.0",
+    "lerobot @ git+https://github.com/AD-SDL/lerobot
+
 ]
 
 [project.optional-dependencies]

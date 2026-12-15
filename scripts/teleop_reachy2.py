@@ -96,6 +96,7 @@ def parse_args() -> argparse.Namespace:
 
     g = p.add_argument_group("cameras / headset")
     g.add_argument("--cameras", default="head,torso", help="camera sources to acquire (and record): comma list of head,torso,wrist")
+    g.add_argument("--wrist-camera-address", default="reachy2.cels.anl.gov:50052", help="host:port of the wrist camera's gRPC stream (used when --cameras includes wrist)")
     g.add_argument("--torso-fit", choices=["crop", "pad", "none"], default="crop", help="bring the 16:9 torso camera to 4:3 for the headset and the dataset (default crop: centre, same scale as the eyes)")
     g.add_argument("--display-camera", choices=["head", "torso", "auto"], default="auto", help="what the headset shows; auto = torso cam while head tracking is off. 'torso' also keeps head tracking OFF for the whole run (the operator cannot see through the head cameras, so the head must not follow the headset)")
     g.add_argument("--no-quest", action="store_true", help="run without a headset (idle poses; for smoke tests)")
@@ -248,6 +249,7 @@ def main() -> int:
         torso_fit=args.torso_fit,
         camera_fetchers=args.camera_fetchers,
         frame_size=(frame_w, frame_h),
+        wrist_camera_address=args.wrist_camera_address,
     )
     snap = env.observe()
     for side, arm in (("left", snap.left), ("right", snap.right)):

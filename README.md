@@ -74,6 +74,10 @@ view (hold the Oculus button).
 .venv/bin/python scripts/teleop_reachy2.py --host 10.0.42.100 --dataset-name reachy2_pick \
     --instruction "pick up the cup"
 
+# add the wrist camera (a gRPC stream served by https://github.com/AD-SDL/grpc_camera_publisher)
+.venv/bin/python scripts/teleop_reachy2.py --host 10.0.42.100 --dataset-name reachy2_pick \
+    --cameras head,torso,wrist --wrist-camera-address reachy2.cels.anl.gov:50052
+
 # rehearsal without a robot
 .venv/bin/python scripts/teleop_reachy2.py --fake --dataset-name fake_test
 ```
@@ -128,7 +132,7 @@ rather than joint deltas. Per frame:
 | `joint_action` | 22 | the joint targets actually sent after IK (7 + 7 rad), neck rpy, grippers, base. Ignored by LeRobot's policies unless a config asks for it. |
 | `observation.state` | 25 | arm joints (7 + 7 rad), neck rpy, gripper openings (0..1), base odometry x, y, theta, base velocity vx, vy, vtheta. |
 | `observation.{left,right}_eef_{pos,quat}` | 3 / 4 | measured tip poses |
-| `observation.images.OBS_HEAD`, `OBS_HEAD_RIGHT`, `OBS_TORSO` | HxWx3 | the acquired cameras |
+| `observation.images.OBS_HEAD`, `OBS_HEAD_RIGHT`, `OBS_TORSO`, `OBS_WRIST` | HxWx3 | the acquired cameras (`--cameras`) |
 | `task`, `language_instruction` | str | `--task-name`, `--instruction` |
 
 The joint order is the SDK's (shoulder pitch and roll, elbow yaw and pitch, wrist roll, pitch and

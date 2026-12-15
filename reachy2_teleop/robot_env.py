@@ -342,7 +342,7 @@ class Reachy2Env:
             if name == "wrist":
                 # the server pushes frames at its own rate: one blocking reader, no pacing (fps=0)
                 self._wrist_fetch = _GrpcStreamFetch(self.wrist_camera_address)
-                worker = _CameraWorker(name, self._wrist_fetch, 0.0, fetchers=1, output_size=self.frame_size)
+                worker = _CameraWorker(name, self._wrist_fetch, self.camera_fps, fetchers=1, output_size=self.frame_size)
             else:
                 worker = _CameraWorker(name, fetchers[name], self.camera_fps, fetchers=self.camera_fetchers, output_size=self.frame_size)
             worker.start()

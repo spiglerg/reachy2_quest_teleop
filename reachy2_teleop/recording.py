@@ -50,13 +50,14 @@ DEFAULT_OBS_KEYS_TO_RECORD: Dict[str, Optional[str]] = {
     "head_left": "OBS_HEAD",
     "head_right": "OBS_HEAD_RIGHT",
     "torso": "OBS_TORSO",
+    "wrist": "OBS_WRIST",
     "robot_state": "state",
     "left_eef_pos": None,
     "left_eef_quat": None,
     "right_eef_pos": None,
     "right_eef_quat": None,
 }
-IMAGE_KEYS = ("head_left", "head_right", "torso")
+IMAGE_KEYS = ("head_left", "head_right", "torso", "wrist")
 JOINT_ACTION_KEY = "joint_action"  # lerobot types keys by prefix: "observation*" -> state, "action*" -> action, anything else is skipped
 SESSIONS_FILE = "teleop_sessions.json"
 FRAME_TIMES_DIR = "frame_times"  # <root>/frame_times/episode-XXXXXX.json: wall-clock time of every recorded frame

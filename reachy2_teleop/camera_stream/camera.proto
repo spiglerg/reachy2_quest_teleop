@@ -1,0 +1,20 @@
+syntax = "proto3";
+
+package camera;
+
+service CameraService {
+  // Server-streaming RPC: client requests stream, server pushes frames
+  rpc StreamFrames (StreamRequest) returns (stream Frame);
+}
+
+message StreamRequest {
+  int32 device_index = 1;  // e.g., 0 for /dev/video0
+  int32 jpeg_quality = 2;  // 1-100 (default 80)
+}
+
+message Frame {
+  bytes image_data = 1;    // JPEG-encoded bytes
+  int64 timestamp_ns = 2;  // Capture timestamp
+  int32 width = 3;
+  int32 height = 4;
+}

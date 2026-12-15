@@ -28,9 +28,12 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Callable, Dict, Optional, Sequence, Tuple
-
 import cv2
 import numpy as np
+import time
+import grpc
+
+from .camera_stream import camera_pb2, camera_pb2_grpc
 
 from .robot_interface import IKError, RobotInterface, RobotSnapshot
 from .safety import SafetyConfig
@@ -178,6 +181,7 @@ class _CameraWorker:
                 frames = None
             if frames is not None:
                 try:
+                    print(self.source)
                     frames = self._postprocess(frames)
                 except Exception as e:  # noqa: BLE001
                     if not self._post_warned:
@@ -252,7 +256,7 @@ class Reachy2Env:
         self.dt = 1.0 / self.control_rate_hz
         self.dry_run = dry_run
         self.camera_fps = camera_fps
-        self.camera_sources = tuple(c for c in cameras if c in ("head", "torso"))
+        self.camera_sources = tuple(c for c in cameras if c in ("head", "torso", "wrist"))
         self.torso_fit = torso_fit
         self.camera_fetchers = camera_fetchers
         self.frame_size = frame_size
@@ -272,6 +276,13 @@ class Reachy2Env:
         self._ik_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ik")  # both arms' IK calls in parallel
         self.steps = 0
         self.sends = 0
+        channel = grpc.insecure_channel("mj.cels.anl.gov:50051")
+        self.stub = camera_pb2_grpc.CameraServiceStub(channel)
+        self.request = camera_pb2.StreamRequest(device_index=0, jpeg_quality=80)
+        self.wrist_frame = []
+        
+
+
 
     # ------------------------------------------------------------------ lifecycle
     def _fetch_torso(self):
@@ -281,9 +292,23 @@ class Reachy2Env:
         from .imaging import fit_aspect
 
         return (fit_aspect(res[0], 4.0 / 3.0, self.torso_fit), res[1])
+    
+    def get_wrist_frame(self):
+    #  with grpc.insecure_channel("mj.cels.anl.gov:50051") as channel:
+    #     stub = camera_pb2_grpc.CameraServiceStub(channel)
+    #     request = camera_pb2.StreamRequest(device_index=0, jpeg_quality=80)
+     return self.wrist_frame, time.time()
+
+
+    def poll_grpc_camera(self):
+        for frame_msg in self.stub.StreamFrames(self.request):
+            self.wrist_frame = np.frombuffer(frame_msg.image_data, np.uint8)
+
 
     def start(self) -> None:
-        fetchers = {"head": self.robot.get_stereo_frames, "torso": self._fetch_torso}
+        side_poller = threading.Thread(target=self.poll_grpc_camera, daemon=True)
+        side_poller.start()
+        fetchers = {"head": self.robot.get_stereo_frames, "torso": self._fetch_torso, "wrist": self.get_wrist_frame}
         for name in self.camera_sources:
             if name in self._cams:
                 continue

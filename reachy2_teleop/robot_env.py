@@ -30,7 +30,6 @@ from dataclasses import dataclass, field
 from typing import Callable, Dict, Optional, Sequence, Tuple
 import cv2
 import numpy as np
-import time
 import grpc
 
 from .camera_stream import camera_pb2, camera_pb2_grpc
@@ -221,6 +220,47 @@ class _CameraWorker:
         self._stop_evt.set()
 
 
+class _GrpcStreamFetch:
+    """Fetch callable for :class:`_CameraWorker` that reads a server-streaming ``StreamFrames`` RPC.
+
+    Each call blocks on the next message of the stream, so the worker's own thread consumes the stream
+    (no separate reader thread, and every frame is delivered once). The stream is (re)opened lazily: after an
+    error the iterator is dropped, the worker backs off and the next call reconnects. :meth:`close` cancels
+    the call so a worker blocked in ``next()`` wakes up and can exit."""
+
+    def __init__(self, address: str, device_index: int = 0, jpeg_quality: int = 80) -> None:
+        self._channel = grpc.insecure_channel(address)
+        self._stub = camera_pb2_grpc.CameraServiceStub(self._channel)
+        self._request = camera_pb2.StreamRequest(device_index=device_index, jpeg_quality=jpeg_quality)
+        self._call = None
+        self._closed = False
+
+    def __call__(self) -> Optional[Tuple[np.ndarray, int]]:
+        if self._closed:
+            return None
+        if self._call is None:
+            self._call = self._stub.StreamFrames(self._request)
+        try:
+            msg = next(self._call)
+        except Exception:
+            self._call = None  # stream ended or failed: reconnect on the next call
+            if self._closed:
+                return None  # cancelled by close(): not an acquisition error
+            raise
+        # image_data is JPEG-encoded: decode it into an HxWx3 BGR image
+        img = cv2.imdecode(np.frombuffer(msg.image_data, np.uint8), cv2.IMREAD_COLOR)
+        if img is None:
+            return None
+        return img, int(msg.timestamp_ns) or time.time_ns()
+
+    def close(self) -> None:
+        self._closed = True
+        call, self._call = self._call, None
+        if call is not None:
+            call.cancel()
+        self._channel.close()
+
+
 class _ImmediateResult:
     """Future look-alike that runs the call on ``result()``: local IK is Python code, so solving it in a worker
     thread only adds GIL hand-offs."""
@@ -244,8 +284,10 @@ class Reachy2Env:
         torso_fit: Optional[str] = "crop",
         camera_fetchers: int = 1,
         frame_size: Optional[Tuple[int, int]] = None,
+        wrist_camera_address: str = "reachy2.cels.anl.gov:50052",
     ) -> None:
-        """``cameras``: which sources to acquire in the background: 'head' (stereo) and/or 'torso' (mono).
+        """``cameras``: which sources to acquire in the background: 'head' (stereo), 'torso' (mono) and/or
+        'wrist' (mono, gRPC stream from ``wrist_camera_address``).
         ``torso_fit``: bring the (16:9) torso camera to the 4:3 of the eyes and of the headset texture: "crop"
         (centre, same pixel scale as the eyes), "pad" (black bars), or None (raw).
         ``camera_fetchers``: requests kept in flight per source (see :class:`_CameraWorker`).
@@ -261,6 +303,8 @@ class Reachy2Env:
         self.camera_fetchers = camera_fetchers
         self.frame_size = frame_size
         self._cams: Dict[str, _CameraWorker] = {}
+        self.wrist_camera_address = wrist_camera_address
+        self._wrist_fetch: Optional[_GrpcStreamFetch] = None
 
         self._cmd_pose: Dict[str, Optional[np.ndarray]] = {s: None for s in SIDES}  # Cartesian slew state
         self._cmd_joints: Dict[str, Optional[np.ndarray]] = {s: None for s in SIDES}
@@ -276,13 +320,6 @@ class Reachy2Env:
         self._ik_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ik")  # both arms' IK calls in parallel
         self.steps = 0
         self.sends = 0
-        channel = grpc.insecure_channel("reachy2.cels.anl.gov:50052")
-        self.stub = camera_pb2_grpc.CameraServiceStub(channel)
-        self.request = camera_pb2.StreamRequest(device_index=0, jpeg_quality=80)
-        self.wrist_frame: Optional[Tuple[np.ndarray, int]] = None
-        
-
-
 
     # ------------------------------------------------------------------ lifecycle
     def _fetch_torso(self):
@@ -292,25 +329,9 @@ class Reachy2Env:
         from .imaging import fit_aspect
 
         return (fit_aspect(res[0], 4.0 / 3.0, self.torso_fit), res[1])
-    
-    def get_wrist_frame(self):
-        """Latest wrist frame as (bgr, timestamp_ns), or None until the first frame has arrived."""
-        return self.wrist_frame
-
-    def poll_grpc_camera(self):
-        for frame_msg in self.stub.StreamFrames(self.request):
-            # image_data is JPEG-encoded: decode it into an HxWx3 BGR image
-            img = cv2.imdecode(np.frombuffer(frame_msg.image_data, np.uint8), cv2.IMREAD_COLOR)
-            if img is None:
-                continue
-            ts = int(frame_msg.timestamp_ns) or time.time_ns()
-            self.wrist_frame = (img, ts)  # one tuple assignment, so readers never see a half-updated frame
-
 
     def start(self) -> None:
-        side_poller = threading.Thread(target=self.poll_grpc_camera, daemon=True)
-        side_poller.start()
-        fetchers = {"head": self.robot.get_stereo_frames, "torso": self._fetch_torso, "wrist": self.get_wrist_frame}
+        fetchers = {"head": self.robot.get_stereo_frames, "torso": self._fetch_torso}
         for name in self.camera_sources:
             if name in self._cams:
                 continue
@@ -318,13 +339,21 @@ class Reachy2Env:
                 continue
             if name == "torso" and not self.robot.has_torso_camera:
                 continue
-            worker = _CameraWorker(name, fetchers[name], self.camera_fps, fetchers=self.camera_fetchers, output_size=self.frame_size)
+            if name == "wrist":
+                # the server pushes frames at its own rate: one blocking reader, no pacing (fps=0)
+                self._wrist_fetch = _GrpcStreamFetch(self.wrist_camera_address)
+                worker = _CameraWorker(name, self._wrist_fetch, 0.0, fetchers=1, output_size=self.frame_size)
+            else:
+                worker = _CameraWorker(name, fetchers[name], self.camera_fps, fetchers=self.camera_fetchers, output_size=self.frame_size)
             worker.start()
             self._cams[name] = worker
 
     def stop(self) -> None:
         for worker in self._cams.values():
             worker.stop()
+        if self._wrist_fetch is not None:
+            self._wrist_fetch.close()  # unblocks the wrist worker waiting on the stream
+            self._wrist_fetch = None
         for worker in self._cams.values():
             worker.join(timeout=2.0)
         self._cams = {}

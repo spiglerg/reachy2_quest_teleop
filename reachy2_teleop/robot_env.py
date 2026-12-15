@@ -279,7 +279,7 @@ class Reachy2Env:
         channel = grpc.insecure_channel("mj.cels.anl.gov:50051")
         self.stub = camera_pb2_grpc.CameraServiceStub(channel)
         self.request = camera_pb2.StreamRequest(device_index=0, jpeg_quality=80)
-        self.wrist_frame = []
+        self.wrist_frame: Optional[Tuple[np.ndarray, int]] = None
         
 
 
@@ -294,15 +294,17 @@ class Reachy2Env:
         return (fit_aspect(res[0], 4.0 / 3.0, self.torso_fit), res[1])
     
     def get_wrist_frame(self):
-    #  with grpc.insecure_channel("mj.cels.anl.gov:50051") as channel:
-    #     stub = camera_pb2_grpc.CameraServiceStub(channel)
-    #     request = camera_pb2.StreamRequest(device_index=0, jpeg_quality=80)
-     return self.wrist_frame, time.time()
-
+        """Latest wrist frame as (bgr, timestamp_ns), or None until the first frame has arrived."""
+        return self.wrist_frame
 
     def poll_grpc_camera(self):
         for frame_msg in self.stub.StreamFrames(self.request):
-            self.wrist_frame = np.frombuffer(frame_msg.image_data, np.uint8)
+            # image_data is JPEG-encoded: decode it into an HxWx3 BGR image
+            img = cv2.imdecode(np.frombuffer(frame_msg.image_data, np.uint8), cv2.IMREAD_COLOR)
+            if img is None:
+                continue
+            ts = int(frame_msg.timestamp_ns) or time.time_ns()
+            self.wrist_frame = (img, ts)  # one tuple assignment, so readers never see a half-updated frame
 
 
     def start(self) -> None:

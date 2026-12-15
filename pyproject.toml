@@ -14,12 +14,19 @@ dependencies = [
     "numpy>=1.24,<2",
     "scipy>=1.10",
     "opencv-python>=4.9",
+    # wrist camera gRPC stream (reachy2_teleop/camera_stream). The checked-in stubs were generated with
+    # grpcio-tools 1.73.1 / protobuf 6.31.0 and refuse older runtimes; reachy2-sdk caps grpcio<=1.73.1 and
+    # protobuf<=6.32.0, so regenerate the stubs (python -m grpc_tools.protoc) if either cap moves.
+    "grpcio>=1.73.1",
+    "protobuf>=6.31.0",
 ]
 
 [project.optional-dependencies]
 # Pollen's analytic arm kinematics: local FK/IK on the real robot and the in-process fake robot.
 ik = ["reachy2_symbolic_ik @ git+https://github.com/pollen-robotics/reachy2_symbolic_ik"]
 test = ["pytest"]
+# regenerating the camera_stream stubs from camera.proto
+dev = ["grpcio-tools>=1.73.1"]
 
 [tool.setuptools]
-packages = ["reachy2_teleop"]
+packages = ["reachy2_teleop", "reachy2_teleop.camera_stream"]
